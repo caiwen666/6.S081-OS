@@ -440,3 +440,21 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
     return -1;
   }
 }
+
+void vmprint(pagetable_t pt2) {
+  printf("page table %p\n", pt2);
+  for (int i = 0; i < 512; i++) {
+    if (!(pt2[i] & PTE_V)) continue;
+    printf("..%d: pte %p pa %p\n", i, pt2[i], PTE2PA(pt2[i]));
+    pagetable_t pt1 = (pagetable_t)PTE2PA(pt2[i]);
+    for (int j = 0; j < 512; j++) {
+      if (!(pt1[j] & PTE_V)) continue;
+      printf(".. ..%d: pte %p pa %p\n", j, pt1[j], PTE2PA(pt1[j]));
+      pagetable_t pt0 = (pagetable_t)PTE2PA(pt1[j]);
+      for (int k = 0; k < 512; k++) {
+        if (!(pt0[k] & PTE_V)) continue;
+        printf(".. .. ..%d: pte %p pa %p\n", k, pt0[k], PTE2PA(pt0[k]));
+      }
+    }
+  }
+}
