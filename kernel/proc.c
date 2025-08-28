@@ -126,6 +126,7 @@ found:
   memset(&p->context, 0, sizeof(p->context));
   p->context.ra = (uint64)forkret;
   p->context.sp = p->kstack + PGSIZE;
+  p->alarm_ticks = 0;
 
   return p;
 }
@@ -519,6 +520,22 @@ sched(void)
   intena = mycpu()->intena;
   swtch(&p->context, &mycpu()->context);
   mycpu()->intena = intena;
+}
+
+void update_alarm(void) {
+  struct proc *p;
+  for(p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (
+      p->state != UNUSED
+      && p->state != ZOMBIE
+      && p->alarm_ticks
+      && p->alarm_remain > 0
+    ) {
+      p->alarm_remain --;
+    }
+    release(&p->lock);
+  }
 }
 
 // Give up the CPU for one scheduling round.

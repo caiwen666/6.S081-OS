@@ -76,9 +76,18 @@ usertrap(void)
   if(p->killed)
     exit(-1);
 
-  // give up the CPU if this is a timer interrupt.
-  if(which_dev == 2)
+  // if this is a timer interrupt.
+  if(which_dev == 2) {
+    update_alarm();
     yield();
+  }
+
+  if (p->alarm_ticks && p->alarm_remain == 0) {
+    // 改为调用 alarm handler
+    p->trapframe_backup = *(p->trapframe); // 备份 trapframe
+    p->trapframe->epc = p->alarm_handler; // 修改 epc
+    p->alarm_remain = -1; // 正在运行
+  }
 
   usertrapret();
 }

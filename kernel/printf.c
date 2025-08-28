@@ -121,6 +121,7 @@ panic(char *s)
   printf("panic: ");
   printf(s);
   printf("\n");
+  backtrace();
   panicked = 1; // freeze uart output from other CPUs
   for(;;)
     ;
@@ -131,4 +132,14 @@ printfinit(void)
 {
   initlock(&pr.lock, "pr");
   pr.locking = 1;
+}
+
+void backtrace() {
+  uint64 fp = r_fp();
+  printf("backtrace:\n");
+  for (;;) {
+    if (PGROUNDUP(fp) == fp) break; // trap 后的第一个栈帧的 return 地址没意义
+    printf("%p\n", *(uint64*)((void*)fp - 8));
+    fp = *(uint64*)((void*)fp - 16);
+  }
 }
