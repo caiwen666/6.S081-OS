@@ -22,27 +22,27 @@ static void freeproc(struct proc *p);
 extern char trampoline[]; // trampoline.S
 
 // initialize the proc table at boot time.
-void
-procinit(void)
-{
-  struct proc *p;
+// void
+// procinit(void)
+// {
+//   struct proc *p;
   
-  initlock(&pid_lock, "nextpid");
-  for(p = proc; p < &proc[NPROC]; p++) {
-      initlock(&p->lock, "proc");
+//   initlock(&pid_lock, "nextpid");
+//   for(p = proc; p < &proc[NPROC]; p++) {
+//       initlock(&p->lock, "proc");
 
-      // Allocate a page for the process's kernel stack.
-      // Map it high in memory, followed by an invalid
-      // guard page.
-      char *pa = kalloc();
-      if(pa == 0)
-        panic("kalloc");
-      uint64 va = KSTACK((int) (p - proc));
-      kvmmap(va, (uint64)pa, PGSIZE, PTE_R | PTE_W);
-      p->kstack = va;
-  }
-  kvminithart();
-}
+//       // Allocate a page for the process's kernel stack.
+//       // Map it high in memory, followed by an invalid
+//       // guard page.
+//       char *pa = kalloc();
+//       if(pa == 0)
+//         panic("kalloc");
+//       uint64 va = KSTACK((int) (p - proc));
+//       kvmmap(va, (uint64)pa, PGSIZE, PTE_R | PTE_W);
+//       p->kstack = va;
+//   }
+//   kvminithart();
+// }
 
 // Must be called with interrupts disabled,
 // to prevent race with process being moved
@@ -121,6 +121,25 @@ found:
     return 0;
   }
 
+  p->kernel_pagetable = new_kernel_pagetable();
+  if (p->kernel_pagetable == 0) {
+    freeproc(p);
+    release(&p->lock);
+    return 0;
+  }
+  uint64 p_kstack = (uint64)kalloc();
+  if (p_kstack == 0) {
+    freeproc(p);
+    release(&p->lock);
+    return 0;
+  }
+  if(mappages(p->kernel_pagetable, (uint64)(KSTACK(0)), PGSIZE, p_kstack, PTE_R | PTE_W) < 0) {
+    freeproc(p);
+    release(&p->lock);
+    return 0;
+  }
+  p->kstack = p_kstack;
+
   // Set up new context to start executing at forkret,
   // which returns to user space.
   memset(&p->context, 0, sizeof(p->context));
@@ -138,9 +157,13 @@ freeproc(struct proc *p)
 {
   if(p->trapframe)
     kfree((void*)p->trapframe);
+  if (p->kstack)
+    kfree((void*)p->kstack);
   p->trapframe = 0;
   if(p->pagetable)
     proc_freepagetable(p->pagetable, p->sz);
+  if (p->kernel_pagetable)
+    free_only_pagetable(p->kernel_pagetable);
   p->pagetable = 0;
   p->sz = 0;
   p->pid = 0;
@@ -219,6 +242,9 @@ userinit(void)
   // allocate one user page and copy init's instructions
   // and data into it.
   uvminit(p->pagetable, initcode, sizeof(initcode));
+
+  map_to_kernel(p->pagetable, p->kernel_pagetable, 0, sizeof(initcode));
+
   p->sz = PGSIZE;
 
   // prepare for the very first "return" from kernel to user.
@@ -238,18 +264,22 @@ userinit(void)
 int
 growproc(int n)
 {
-  uint sz;
+  uint sz, nsz;
   struct proc *p = myproc();
 
   sz = p->sz;
+  nsz = p->sz;
   if(n > 0){
-    if((sz = uvmalloc(p->pagetable, sz, sz + n)) == 0) {
+    if (sz + n > PLIC) return -1; 
+    if((nsz = uvmalloc(p->pagetable, sz, sz + n)) == 0) {
       return -1;
     }
+    map_to_kernel(p->pagetable, p->kernel_pagetable, sz, sz + n);
   } else if(n < 0){
-    sz = uvmdealloc(p->pagetable, sz, sz + n);
+    nsz = uvmdealloc(p->pagetable, sz, sz + n);
+    unmap_to_kernel(p->kernel_pagetable, PGROUNDDOWN(sz + n - 1) + PGSIZE, sz - 1);
   }
-  p->sz = sz;
+  p->sz = nsz;
   return 0;
 }
 
@@ -273,6 +303,9 @@ fork(void)
     release(&np->lock);
     return -1;
   }
+
+  map_to_kernel(np->pagetable, np->kernel_pagetable, 0, p->sz);
+  
   np->sz = p->sz;
 
   np->parent = p;
@@ -472,6 +505,8 @@ scheduler(void)
         // to release its lock and then reacquire it
         // before jumping back to us.
         p->state = RUNNING;
+        w_satp(MAKE_SATP(p->kernel_pagetable));
+        sfence_vma();
         c->proc = p;
         swtch(&c->context, &p->context);
 
@@ -482,6 +517,9 @@ scheduler(void)
         found = 1;
       }
       release(&p->lock);
+    }
+    if (!found) {
+      kvminithart();
     }
 #if !defined (LAB_FS)
     if(found == 0) {

@@ -27,6 +27,7 @@ void
 kinit()
 {
   initlock(&kmem.lock, "kmem");
+  // printf("kmem: %p\n", &kmem);
   freerange(end, (void*)PHYSTOP);
 }
 
@@ -72,8 +73,12 @@ kalloc(void)
 
   acquire(&kmem.lock);
   r = kmem.freelist;
-  if(r)
+  if(r) {
+    // printf("r: %p\n", r);
     kmem.freelist = r->next;
+    // printf("freelist: %p\n", kmem.freelist);
+  }
+    
   release(&kmem.lock);
 
   if(r)

@@ -71,6 +71,7 @@ exec(char *path, char **argv)
   if((sz1 = uvmalloc(pagetable, sz, sz + 2*PGSIZE)) == 0)
     goto bad;
   sz = sz1;
+  if (sz > PLIC) goto bad;
   uvmclear(pagetable, sz-2*PGSIZE);
   sp = sz;
   stackbase = sp - PGSIZE;
@@ -96,6 +97,9 @@ exec(char *path, char **argv)
     goto bad;
   if(copyout(pagetable, sp, (char *)ustack, (argc+1)*sizeof(uint64)) < 0)
     goto bad;
+
+  unmap_to_kernel(p->kernel_pagetable, 0, oldsz - 1);
+  map_to_kernel(pagetable, p->kernel_pagetable, 0, sz);
 
   // arguments to user main(argc, argv)
   // argc is returned via the system call return
