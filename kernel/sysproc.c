@@ -41,14 +41,23 @@ sys_wait(void)
 uint64
 sys_sbrk(void)
 {
+  struct proc *p;
   int addr;
   int n;
 
   if(argint(0, &n) < 0)
     return -1;
-  addr = myproc()->sz;
-  if(growproc(n) < 0)
+  p = myproc();
+  addr = p->sz;
+  uint64 nsize = addr + n;
+  if (nsize >= MAXVA) {
+    p->killed = 1;
     return -1;
+  }
+  p->sz = nsize;
+  if (n < 0) {
+    uvmdealloc(p->pagetable, addr, nsize);
+  }
   return addr;
 }
 

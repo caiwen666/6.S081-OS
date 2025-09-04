@@ -67,6 +67,29 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
+  } else if (r_scause() == 0xd || r_scause() == 0xf) {
+    uint64 addr = r_stval();
+    if (addr >= p->sz) {
+      printf("usertrap(): Invalid address access: %p, pid = %d, sepc = %p\n", addr, p->pid, r_sepc());
+      printf("            Process memory space size: %p\n", p->sz);
+      p->killed = 1;
+    } else {
+      pte_t *pte = walk(p->pagetable, addr, 0);
+      if (pte == 0 || (*pte & PTE_V) == 0) {
+        uint64 pa = (uint64)kalloc();
+        if (pa == 0) {
+          printf("usertrap(): Out of memory, pid = %d\n", p->pid);
+          p->killed = 1;
+        } else {
+          mappages(p->pagetable, PGROUNDDOWN(addr), PGSIZE, pa, PTE_U | PTE_R | PTE_W);
+        }
+      } else {
+        // 有了 pte 但是还是 pagefault，说明权限有问题。
+        printf("usertrap(): Invalid address access. Permission denied: %p, pid = %d, sepc = %p\n", addr, p->pid, r_sepc());
+        printf("            Process memory space size: %p\n", p->sz);
+        p->killed = 1;
+      }
+    }
   } else {
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());

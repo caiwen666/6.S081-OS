@@ -5,6 +5,8 @@
 #include "riscv.h"
 #include "defs.h"
 #include "fs.h"
+#include "spinlock.h"
+#include "proc.h"
 
 /*
  * the kernel's page table.
@@ -14,6 +16,8 @@ pagetable_t kernel_pagetable;
 extern char etext[];  // kernel.ld sets this to end of kernel code.
 
 extern char trampoline[]; // trampoline.S
+
+void vmprint(pagetable_t);
 
 /*
  * create a direct-map page table for the kernel.
@@ -181,9 +185,9 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
 
   for(a = va; a < va + npages*PGSIZE; a += PGSIZE){
     if((pte = walk(pagetable, a, 0)) == 0)
-      panic("uvmunmap: walk");
+      continue;
     if((*pte & PTE_V) == 0)
-      panic("uvmunmap: not mapped");
+      continue;
     if(PTE_FLAGS(*pte) == PTE_V)
       panic("uvmunmap: not a leaf");
     if(do_free){
@@ -315,9 +319,9 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
 
   for(i = 0; i < sz; i += PGSIZE){
     if((pte = walk(old, i, 0)) == 0)
-      panic("uvmcopy: pte should exist");
+      continue;
     if((*pte & PTE_V) == 0)
-      panic("uvmcopy: page not present");
+      continue;
     pa = PTE2PA(*pte);
     flags = PTE_FLAGS(*pte);
     if((mem = kalloc()) == 0)
@@ -348,6 +352,22 @@ uvmclear(pagetable_t pagetable, uint64 va)
   *pte &= ~PTE_U;
 }
 
+uint64 walkaddr_lazy(pagetable_t pagetable, uint64 va, uint64 limit) {
+  if (va >= MAXVA || va >= limit) {
+    return 0;
+  }
+  pte_t *pte = walk(pagetable, va, 0);
+  if(pte == 0 || (*pte & PTE_V) == 0) {
+    uint64 pa = (uint64)kalloc();
+    if (pa == 0) return 0;
+    if (mappages(pagetable, va, PGSIZE, pa, PTE_U | PTE_W | PTE_R) < 0) return 0;
+    return pa;
+  }
+  if((*pte & PTE_U) == 0)
+    return 0;
+  return PTE2PA(*pte);
+}
+
 // Copy from kernel to user.
 // Copy len bytes from src to virtual address dstva in a given page table.
 // Return 0 on success, -1 on error.
@@ -358,9 +378,8 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
 
   while(len > 0){
     va0 = PGROUNDDOWN(dstva);
-    pa0 = walkaddr(pagetable, va0);
-    if(pa0 == 0)
-      return -1;
+    pa0 = walkaddr_lazy(pagetable, va0, myproc()->sz);
+    if (pa0 == 0) return -1;
     n = PGSIZE - (dstva - va0);
     if(n > len)
       n = len;
@@ -383,9 +402,8 @@ copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
 
   while(len > 0){
     va0 = PGROUNDDOWN(srcva);
-    pa0 = walkaddr(pagetable, va0);
-    if(pa0 == 0)
-      return -1;
+    pa0 = walkaddr_lazy(pagetable, va0, myproc()->sz);
+    if (pa0 == 0) return -1;
     n = PGSIZE - (srcva - va0);
     if(n > len)
       n = len;
@@ -410,8 +428,8 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
 
   while(got_null == 0 && max > 0){
     va0 = PGROUNDDOWN(srcva);
-    pa0 = walkaddr(pagetable, va0);
-    if(pa0 == 0)
+    pa0 = walkaddr_lazy(pagetable, va0, myproc()->sz);
+    if (pa0 == 0)
       return -1;
     n = PGSIZE - (srcva - va0);
     if(n > max)
@@ -438,5 +456,23 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
     return 0;
   } else {
     return -1;
+  }
+}
+
+void vmprint(pagetable_t pt2) {
+  printf("page table %p\n", pt2);
+  for (int i = 0; i < 512; i++) {
+    if (!(pt2[i] & PTE_V)) continue;
+    printf("..%d: pte %p pa %p\n", i, pt2[i], PTE2PA(pt2[i]));
+    pagetable_t pt1 = (pagetable_t)PTE2PA(pt2[i]);
+    for (int j = 0; j < 512; j++) {
+      if (!(pt1[j] & PTE_V)) continue;
+      printf(".. ..%d: pte %p pa %p\n", j, pt1[j], PTE2PA(pt1[j]));
+      pagetable_t pt0 = (pagetable_t)PTE2PA(pt1[j]);
+      for (int k = 0; k < 512; k++) {
+        if (!(pt0[k] & PTE_V)) continue;
+        printf(".. .. ..%d: pte %p pa %p\n", k, pt0[k], PTE2PA(pt0[k]));
+      }
+    }
   }
 }
